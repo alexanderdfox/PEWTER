@@ -3,7 +3,7 @@
 **PCP-3D Strato-Hopper** is a hybrid single-engine copter, pogo-stick, and 3D printer game inspired by the *PCP-3D Mk. IV "Strato-Hopper"* schematic and tri-axis Yo-Yo tilt control concept. Players bounce across a procedural sine-wave canyon, engage a turboshaft rotor to fly, stabilize pitch/roll/yaw with mechanical Yo-Yo gyros, collect filament spools, and extrude glowing vector bridge trusses.
 
 This repository/package covers **two implementations**:
-1. **HTML / WebGL Version** (`strato_hopper.html`) — Single-file browser edition using Three.js, Web Audio API synthesis, CRT scanline styling, and Gamepad API support.
+1. **HTML / WebGL Version** (`index.html`) — Single-file browser edition using Three.js, Web Audio API synthesis, CRT scanline styling, and Gamepad API support.
 2. **Rust / Raspberry Pi Version** (`strato_hopper` Cargo crate) — Native 3D wireframe vector edition using Macroquad, in-memory WAV PCM synthesis, and GLES/ALSA targets for Raspberry Pi (and desktop).
 
 ---
@@ -45,8 +45,7 @@ This repository/package covers **two implementations**:
 
 ```text
 strato-hopper/
-├── web/
-│   └── strato_hopper.html          # Self-contained HTML/Three.js/Web Audio game
+├── index.html          # Self-contained HTML/Three.js/Web Audio game
 └── rust/
     ├── Cargo.toml                  # Macroquad crate manifest
     └── src/

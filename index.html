@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PCP-3D Strato-Hopper: Copter-Pogo 3D Printer Game</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+        body, html { width: 100%; height: 100%; overflow: hidden; background: #05070a; font-family: 'Courier New', Courier, monospace; color: #00ffcc; }
+        #canvas-container { width: 100%; height: 100%; position: absolute; top: 0; left: 0; z-index: 1; }
+        
+        /* CRT Vector Overlay */
+        #crt-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 10;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.04), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.04));
+            background-size: 100% 4px, 6px 100%;
+            opacity: 0.85;
+        }
+
+        /* HUD Styling */
+        .hud { position: absolute; z-index: 5; pointer-events: none; font-size: 13px; text-shadow: 0 0 5px #00ffcc, 0 0 10px #00ffcc; }
+        
+        #hud-top-left { top: 20px; left: 20px; border: 1px solid #00ffcc; background: rgba(0, 15, 10, 0.7); padding: 12px; border-radius: 4px; box-shadow: 0 0 10px rgba(0, 255, 204, 0.2); }
+        #hud-top-right { top: 20px; right: 20px; text-align: right; border: 1px solid #ffaa00; background: rgba(15, 10, 0, 0.7); padding: 12px; border-radius: 4px; box-shadow: 0 0 10px rgba(255, 170, 0, 0.2); color: #ffaa00; text-shadow: 0 0 5px #ffaa00; }
+        #hud-bottom { bottom: 20px; left: 50%; transform: translateX(-50%); text-align: center; border: 1px solid #00ffcc; background: rgba(0, 15, 10, 0.85); padding: 10px 25px; border-radius: 4px; box-shadow: 0 0 15px rgba(0, 255, 204, 0.2); }
+        
+        .bar-container { width: 150px; height: 10px; border: 1px solid #00ffcc; margin-top: 4px; display: inline-block; vertical-align: middle; }
+        .bar-fill { height: 100%; background: #00ffcc; width: 100%; box-shadow: 0 0 8px #00ffcc; transition: width 0.1s ease; }
+        
+        /* Start & Game Over Screens */
+        .overlay-screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(4, 7, 12, 0.92); z-index: 100;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            text-align: center; border: 4px solid #00ffcc; box-shadow: inset 0 0 50px rgba(0,255,204,0.3);
+        }
+        .title { font-size: 36px; font-weight: bold; margin-bottom: 15px; color: #00ffcc; text-shadow: 0 0 15px #00ffcc, 0 0 30px #00ffcc; letter-spacing: 2px; }
+        .subtitle { font-size: 14px; margin-bottom: 30px; color: #ffaa00; text-shadow: 0 0 8px #ffaa00; }
+        .btn {
+            background: transparent; border: 2px solid #00ffcc; color: #00ffcc;
+            font-family: 'Courier New', monospace; font-size: 18px; font-weight: bold;
+            padding: 12px 30px; cursor: pointer; text-transform: uppercase;
+            box-shadow: 0 0 10px rgba(0, 255, 204, 0.3); transition: all 0.2s; margin-top: 15px;
+        }
+        .btn:hover { background: #00ffcc; color: #05070a; box-shadow: 0 0 25px #00ffcc; }
+        .instructions { font-size: 13px; line-height: 1.6; margin-bottom: 25px; color: #88ccff; max-width: 550px; text-align: left; background: rgba(0, 20, 30, 0.5); padding: 15px; border: 1px dashed #00ffcc; }
+        
+        #gamepad-indicator { font-size: 11px; margin-top: 8px; color: #ff0055; text-shadow: 0 0 5px #ff0055; }
+        #gamepad-indicator.active { color: #00ffcc; text-shadow: 0 0 5px #00ffcc; }
+        
+        .hidden { display: none !important; }
+    </style>
+    <!-- Three.js CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+    <div id="crt-overlay"></div>
+    <div id="canvas-container"></div>
+
+    <!-- HUD -->
+    <div id="hud-top-left" class="hud">
+        <div>SYSTEM: PCP-3D STRATO-HOPPER</div>
+        <div>ALTITUDE: <span id="alt-val">0.0</span> m</div>
+        <div>ROTOR: <span id="rpm-val">0</span> RPM</div>
+        <div>SPEED: <span id="speed-val">0</span> km/h</div>
+        <div style="margin-top: 6px;">FILAMENT: <span id="fil-pct">100</span>%</div>
+        <div class="bar-container"><div id="filament-bar" class="bar-fill"></div></div>
+    </div>
+
+    <div id="hud-top-right" class="hud">
+        <div>SCORE: <span id="score-val">000,000</span></div>
+        <div>SPOOLS: <span id="spools-val">0</span> / 15</div>
+        <div>MULTIPLIER: x<span id="combo-val">1</span></div>
+        <div id="gamepad-indicator">🎮 NO GAMEPAD DETECTED</div>
+    </div>
+
+    <div id="hud-bottom" class="hud">
+        <span>[SPACE / PS CROSS] ROTOR FLY | [SHIFT / PS CIRCLE] EXTRUDE 3D BRIDGE | [WASD / LEFT STICK] TILT AXIS</span>
+    </div>
+
+    <!-- Start Menu -->
+    <div id="start-screen" class="overlay-screen">
+        <div class="title">PCP-3D STRATO-HOPPER</div>
+        <div class="subtitle">VECTOR SINE-WAVE COPTER-POGO 3D PRINTER</div>
+        <div class="instructions">
+            <strong>FLIGHT DIRECTIVES:</strong><br>
+            • <strong>BOUNCE & FLY:</strong> You bounce on contact with terrain. Hold <strong>[SPACE]</strong> (or <strong>Gamepad X / Button 0</strong>) to fire the turboshaft rotor and fly upwards!<br>
+            • <strong>TILT AXIS:</strong> Use <strong>[WASD / Arrow Keys]</strong> (or <strong>Gamepad Left Stick</strong>) to tilt pitch and roll with the Yo-Yo gyro stabilizers.<br>
+            • <strong>3D PRINT BRIDGES:</strong> Hold <strong>[SHIFT]</strong> (or <strong>Gamepad Circle / Button 1</strong>) to extrude glowing 3D vector bridges. Bridge chasms to earn huge points!<br>
+            • <strong>COLLECT SPOOLS:</strong> Grab glowing neon filament reels to refuel and boost your score multiplier!
+        </div>
+        <button class="btn" id="start-btn">ENGAGE ENGINES</button>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="gameover-screen" class="overlay-screen hidden">
+        <div class="title" style="color: #ff3366; text-shadow: 0 0 20px #ff3366;">CRITICAL IMPACT / FUEL DEPLETED</div>
+        <div class="subtitle" style="font-size: 18px;">MISSION SUMMARY</div>
+        <div style="margin: 20px 0; font-size: 16px; line-height: 2;">
+            SCORE: <span id="final-score" style="color:#00ffcc; font-weight:bold;">0</span><br>
+            SPOOLS COLLECTED: <span id="final-spools" style="color:#ffaa00; font-weight:bold;">0</span><br>
+            BRIDGES PRINTED: <span id="final-bridges" style="color:#00ffff; font-weight:bold;">0</span> m
+        </div>
+        <button class="btn" id="retry-btn">REDEPLOY STRATO-HOPPER</button>
+    </div>
+
+    <script>
+        // --- SOUND SYNTHESIS (Web Audio API) ---
+        let audioCtx = null;
+        let engineOsc = null;
+        let engineGain = null;
+        let printOsc = null;
+        let printGain = null;
+        let synthBGM = null;
+
+        function initAudio() {
+            if (audioCtx) return;
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            
+            // 1. Turboshaft Engine Hum
+            engineOsc = audioCtx.createOscillator();
+            engineOsc.type = 'sawtooth';
+            engineOsc.frequency.setValueAtTime(60, audioCtx.currentTime);
+            engineGain = audioCtx.createGain();
+            engineGain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+            engineOsc.connect(engineGain);
+            engineGain.connect(audioCtx.destination);
+            engineOsc.start();
+
+            // 2. 3D Printer Buzz
+            printOsc = audioCtx.createOscillator();
+            printOsc.type = 'triangle';
+            printOsc.frequency.setValueAtTime(220, audioCtx.currentTime);
+            printGain = audioCtx.createGain();
+            printGain.gain.setValueAtTime(0.0, audioCtx.currentTime);
+            printOsc.connect(printGain);
+            printGain.connect(audioCtx.destination);
+            printOsc.start();
+
+            // 3. Ambient Synth Bassline (Sine-wave vector mood)
+            const bgmOsc = audioCtx.createOscillator();
+            bgmOsc.type = 'sine';
+            bgmOsc.frequency.setValueAtTime(45, audioCtx.currentTime);
+            const bgmGain = audioCtx.createGain();
+            bgmGain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+            bgmOsc.connect(bgmGain);
+            bgmGain.connect(audioCtx.destination);
+            bgmOsc.start();
+        }
+
+        function playBounceSound() {
+            if (!audioCtx) return;
+            let osc = audioCtx.createOscillator();
+            let gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(140, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(30, audioCtx.currentTime + 0.3);
+            gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.3);
+        }
+
+        function playPickupSound() {
+            if (!audioCtx) return;
+            let osc = audioCtx.createOscillator();
+            let gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(523.25, audioCtx.currentTime); // C5
+            osc.frequency.setValueAtTime(1046.50, audioCtx.currentTime + 0.08); // C6
+            gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.25);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.25);
+        }
+
+        // --- GAME VARIABLES & STATE ---
+        let scene, camera, renderer;
+        let hopper, rotor, pogoTip, yoYoX, yoYoY, yoYoZ;
+        let terrain, wireframeTerrain;
+        let spools = [];
+        let bridges = [];
+        let particles = [];
+        
+        let score = 0;
+        let spoolsCollected = 0;
+        let combo = 1;
+        let filament = 100;
+        let bridgeMeter = 0;
+        let gameActive = false;
+
+        // Physics
+        let pos = new THREE.Vector3(0, 8, 0);
+        let vel = new THREE.Vector3(0, 0, 0);
+        let rotation = new THREE.Vector3(0, 0, 0);
+        let rotorSpeed = 0;
+        let pogoBounceTimer = 0;
+        let lastExtrudePos = null;
+
+        // Input mapping
+        const keys = { w: false, a: false, s: false, d: false, Space: false, Shift: false };
+
+        // --- INIT GAME ---
+        function init() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x05070a, 0.015);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setClearColor(0x05070a);
+            container.appendChild(renderer.domElement);
+
+            // Vector Glow Lighting
+            const ambient = new THREE.AmbientLight(0x112233);
+            scene.add(ambient);
+            const directional = new THREE.DirectionalLight(0x00ffcc, 1.2);
+            directional.position.set(20, 50, 20);
+            scene.add(directional);
+
+            buildTerrain();
+            buildHopper();
+            spawnSpools();
+
+            window.addEventListener('resize', onWindowResize);
+            setupInput();
+        }
+
+        // --- BUILD VECTOR SINE-WAVE TERRAIN ---
+        function buildTerrain() {
+            const width = 500, depth = 500;
+            const segments = 100;
+            const geo = new THREE.PlaneGeometry(width, depth, segments, segments);
+            geo.rotateX(-Math.PI / 2);
+
+            const posAttr = geo.attributes.position;
+            for (let i = 0; i < posAttr.count; i++) {
+                let x = posAttr.getX(i);
+                let z = posAttr.getZ(i);
+                
+                // Pure sine-wave vector canyon topography
+                let y = Math.sin(x * 0.04) * Math.cos(z * 0.04) * 8;
+                y += Math.sin(x * 0.015) * 12; // broader canyon ridge
+                if (Math.abs(x) < 15 && Math.abs(z) < 60) y = Math.max(y, -2); // flat starting landing zone
+                
+                posAttr.setY(i, y);
+            }
+            geo.computeVertexNormals();
+
+            // Vector Wireframe Material
+            const mat = new THREE.MeshBasicMaterial({
+                color: 0x002c25,
+                wireframe: true,
+                transparent: true,
+                opacity: 0.5
+            });
+            terrain = new THREE.Mesh(geo, mat);
+            scene.add(terrain);
+
+            // Emissive glowing vector lines / contours
+            const edgesGeo = new THREE.WireframeGeometry(geo);
+            const lineMat = new THREE.LineBasicMaterial({ color: 0x006655, transparent: true, opacity: 0.35 });
+            const lineSegments = new THREE.LineSegments(edgesGeo, lineMat);
+            scene.add(lineSegments);
+        }
+
+        // Get height of terrain at (x, z)
+        function getTerrainHeight(x, z) {
+            let y = Math.sin(x * 0.04) * Math.cos(z * 0.04) * 8;
+            y += Math.sin(x * 0.015) * 12;
+            if (Math.abs(x) < 15 && Math.abs(z) < 60) y = Math.max(y, -2);
+            return y;
+        }
+
+        // --- BUILD STRATO-HOPPER VEHICLE (Vector style) ---
+        function buildHopper() {
+            hopper = new THREE.Group();
+
+            // 1. Main shaft (Pogo stick core)
+            const shaftGeo = new THREE.CylinderGeometry(0.12, 0.12, 4, 8, 1, true);
+            const shaftMat = new THREE.MeshBasicMaterial({ color: 0x00ffcc, wireframe: true });
+            const shaft = new THREE.Mesh(shaftGeo, shaftMat);
+            shaft.position.y = 1;
+            hopper.add(shaft);
+
+            // 2. Spring coil (Sine-wave / helical geometry)
+            const springPoints = [];
+            for (let t = 0; t <= Math.PI * 14; t += 0.1) {
+                springPoints.push(new THREE.Vector3(Math.sin(t) * 0.35, -1.8 + (t / (Math.PI * 14)) * 2.2, Math.cos(t) * 0.35));
+            }
+            const springGeo = new THREE.BufferGeometry().setFromPoints(springPoints);
+            const springMat = new THREE.LineBasicMaterial({ color: 0xffaa00, linewidth: 2 });
+            const spring = new THREE.Line(springGeo, springMat);
+            hopper.add(spring);
+
+            // 3. Pogo tip
+            const tipGeo = new THREE.ConeGeometry(0.2, 0.8, 6, 1, true);
+            const tipMat = new THREE.MeshBasicMaterial({ color: 0xff3366, wireframe: true });
+            pogoTip = new THREE.Mesh(tipGeo, tipMat);
+            pogoTip.position.y = -2.2;
+            hopper.add(pogoTip);
+
+            // 4. Turboshaft engine & cowling
+            const engineGeo = new THREE.CylinderGeometry(0.7, 0.5, 1.3, 8, 1, true);
+            const engineMat = new THREE.MeshBasicMaterial({ color: 0x00ffcc, wireframe: true });
+            const engine = new THREE.Mesh(engineGeo, engineMat);
+            engine.position.y = 2.8;
+            engine.rotation.x = Math.PI / 2;
+            hopper.add(engine);
+
+            // 5. Rotor Blades
+            rotor = new THREE.Group();
+            rotor.position.y = 3.6;
+            const bladeGeo = new THREE.BoxGeometry(5.2, 0.05, 0.25);
+            const bladeMat = new THREE.MeshBasicMaterial({ color: 0x00ffcc, wireframe: true });
+            const b1 = new THREE.Mesh(bladeGeo, bladeMat);
+            const b2 = b1.clone(); b2.rotation.y = Math.PI / 2;
+            rotor.add(b1, b2);
+            hopper.add(rotor);
+
+            // 6. Handlebars
+            const barGeo = new THREE.CylinderGeometry(0.06, 0.06, 2.2, 6);
+            barGeo.rotateZ(Math.PI / 2);
+            const barMat = new THREE.MeshBasicMaterial({ color: 0x00ffff, wireframe: true });
+            const bars = new THREE.Mesh(barGeo, barMat);
+            bars.position.set(0, 1.8, 0);
+            hopper.add(bars);
+
+            // 7. Filament Spools
+            const spoolGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.3, 8, 1, true);
+            spoolGeo.rotateZ(Math.PI / 2);
+            const spoolMat = new THREE.MeshBasicMaterial({ color: 0xff9900, wireframe: true });
+            const spoolL = new THREE.Mesh(spoolGeo, spoolMat);
+            spoolL.position.set(-0.8, 1.2, 0);
+            const spoolR = spoolL.clone();
+            spoolR.position.x = 0.8;
+            hopper.add(spoolL, spoolR);
+
+            // 8. YO-YO GYROS (X, Y, Z Axis mechanical tilt weights)
+            const yoYoGeo = new THREE.TorusGeometry(0.35, 0.1, 6, 12);
+            const yoYoMat = new THREE.MeshBasicMaterial({ color: 0xff00ff, wireframe: true });
+
+            yoYoX = new THREE.Mesh(yoYoGeo, yoYoMat); // Pitch
+            yoYoX.position.set(0, 2.3, 0.9);
+            yoYoX.rotation.y = Math.PI/2;
+            hopper.add(yoYoX);
+
+            yoYoY = new THREE.Mesh(yoYoGeo, yoYoMat); // Roll
+            yoYoY.position.set(1.1, 2.3, 0);
+            hopper.add(yoYoY);
+
+            yoYoZ = new THREE.Mesh(yoYoGeo, yoYoMat); // Yaw
+            yoYoZ.position.set(0, 3.3, 0);
+            yoYoZ.rotation.x = Math.PI/2;
+            hopper.add(yoYoZ);
+
+            scene.add(hopper);
+        }
+
+        // --- SPAWN COLLECTIBLE FILAMENT SPOOLS ---
+        function spawnSpools() {
+            spools.forEach(s => scene.remove(s.mesh));
+            spools = [];
+
+            const spoolGeo = new THREE.TorusGeometry(0.6, 0.2, 8, 16);
+            const spoolMat = new THREE.MeshBasicMaterial({ color: 0xffaa00, wireframe: true });
+
+            for (let i = 0; i < 15; i++) {
+                const x = (Math.random() - 0.5) * 160;
+                const z = (Math.random() - 0.5) * 220;
+                const groundY = getTerrainHeight(x, z);
+                const y = groundY + 4 + Math.random() * 14;
+
+                const mesh = new THREE.Mesh(spoolGeo, spoolMat);
+                mesh.position.set(x, y, z);
+                scene.add(mesh);
+                spools.push({ mesh, x, y, z, collected: false });
+            }
+        }
+
+        // --- EXTRUDE 3D PRINTED BRIDGE ---
+        function extrudeBridge(p1, p2) {
+            if (p1.distanceTo(p2) < 0.5) return;
+
+            // Generate glowing vector truss segment
+            const points = [p1.clone(), p2.clone()];
+            const dist = p1.distanceTo(p2);
+            
+            const group = new THREE.Group();
+
+            // Primary printed lines (Sine-wave truss lattice)
+            const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
+            const lineMat = new THREE.LineBasicMaterial({ color: 0x00ffcc, linewidth: 2 });
+            const mainLine = new THREE.Line(lineGeo, lineMat);
+            group.add(mainLine);
+
+            // Lattice diagonals
+            const steps = Math.ceil(dist / 1.5);
+            const diagonalPoints = [];
+            for (let i = 0; i <= steps; i++) {
+                let t = i / steps;
+                let mid = new THREE.Vector3().lerpVectors(p1, p2, t);
+                let offset = new THREE.Vector3(0.6 * Math.sin(i * Math.PI), -0.6, 0);
+                diagonalPoints.push(mid.clone().add(offset));
+            }
+            const diagGeo = new THREE.BufferGeometry().setFromPoints(diagonalPoints);
+            const diagMat = new THREE.LineBasicMaterial({ color: 0x00aaff, linewidth: 1 });
+            const diagLine = new THREE.Line(diagGeo, diagMat);
+            group.add(diagLine);
+
+            scene.add(group);
+            bridges.push(group);
+
+            // Score addition
+            score += Math.round(dist * 10 * combo);
+            bridgeMeter += dist;
+            document.getElementById('score-val').innerText = score.toString().padStart(6, '0');
+        }
+
+        // --- EMIT VECTOR SPARK PARTICLES ---
+        function emitSparks(pos, count = 5) {
+            for (let i = 0; i < count; i++) {
+                const pGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0.3, 0)]);
+                const pMat = new THREE.LineBasicMaterial({ color: Math.random() > 0.5 ? 0x00ffcc : 0xffaa00 });
+                const line = new THREE.Line(pGeo, pMat);
+                line.position.copy(pos);
+                
+                const vel = new THREE.Vector3(
+                    (Math.random() - 0.5) * 6,
+                    Math.random() * 4 + 2,
+                    (Math.random() - 0.5) * 6
+                );
+                particles.push({ mesh: line, vel, life: 1.0 });
+                scene.add(line);
+            }
+        }
+
+        // --- INPUT SETUP & GAMEPAD API ---
+        function setupInput() {
+            window.addEventListener('keydown', (e) => {
+                if (!gameActive) return;
+                initAudio();
+                if (e.code === 'KeyW' || e.code === 'ArrowUp') keys.w = true;
+                if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.s = true;
+                if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.a = true;
+                if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.d = true;
+                if (e.code === 'Space') keys.Space = true;
+                if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') keys.Shift = true;
+            });
+
+            window.addEventListener('keyup', (e) => {
+                if (e.code === 'KeyW' || e.code === 'ArrowUp') keys.w = false;
+                if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.s = false;
+                if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.a = false;
+                if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.d = false;
+                if (e.code === 'Space') keys.Space = false;
+                if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') keys.Shift = false;
+            });
+
+            window.addEventListener("gamepadconnected", (e) => {
+                document.getElementById('gamepad-indicator').innerText = "🎮 PS GAMEPAD CONNECTED";
+                document.getElementById('gamepad-indicator').classList.add('active');
+            });
+
+            window.addEventListener("gamepaddisconnected", (e) => {
+                document.getElementById('gamepad-indicator').innerText = "🎮 NO GAMEPAD DETECTED";
+                document.getElementById('gamepad-indicator').classList.remove('active');
+            });
+        }
+
+        function pollGamepad() {
+            const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
+            const gp = gamepads[0];
+            if (!gp) return;
+
+            // PS Controller: Left stick = Pitch & Roll
+            const lStickX = gp.axes[0];
+            const lStickY = gp.axes[1];
+            
+            keys.d = lStickX > 0.25;
+            keys.a = lStickX < -0.25;
+            keys.s = lStickY > 0.25;
+            keys.w = lStickY < -0.25;
+
+            // Cross button (Button 0) = Rotor Flight
+            keys.Space = gp.buttons[0].pressed;
+            // Circle/Square (Button 1/2) = 3D Extrusion
+            keys.Shift = gp.buttons[1].pressed || gp.buttons[2].pressed;
+        }
+
+        // --- GAME LOOP ---
+        let lastTime = 0;
+        function update(time) {
+            requestAnimationFrame(update);
+            if (!gameActive) return;
+
+            const dt = Math.min((time - lastTime) / 1000, 0.1);
+            lastTime = time;
+
+            pollGamepad();
+
+            // Flight mechanics & Turboshaft Copter Physics
+            if (keys.Space) {
+                rotorSpeed = Math.min(rotorSpeed + dt * 4, 1.8);
+                vel.y += rotorSpeed * 12.5 * dt;
+                if (audioCtx) engineOsc.frequency.setTargetAtTime(120 + rotorSpeed * 150, audioCtx.currentTime, 0.1);
+            } else {
+                rotorSpeed = Math.max(rotorSpeed - dt * 2, 0);
+                vel.y -= 9.8 * dt; // Gravity
+                if (audioCtx) engineOsc.frequency.setTargetAtTime(60 + rotorSpeed * 50, audioCtx.currentTime, 0.1);
+            }
+
+            // Rotor spin animation
+            rotor.rotation.y += rotorSpeed * 12 * dt;
+
+            // Tilt & Yo-Yo stabilization control (WASD / Stick)
+            let targetPitch = 0;
+            let targetRoll = 0;
+
+            if (keys.w) { targetPitch = -0.45; vel.z -= 18 * dt; }
+            if (keys.s) { targetPitch = 0.45; vel.z += 18 * dt; }
+            if (keys.a) { targetRoll = -0.45; vel.x -= 18 * dt; }
+            if (keys.d) { targetRoll = 0.45; vel.x += 18 * dt; }
+
+            rotation.x += (targetPitch - rotation.x) * 0.1;
+            rotation.z += (targetRoll - rotation.z) * 0.1;
+
+            // Spin Yo-Yo weights when tilting
+            yoYoX.rotation.z += (Math.abs(targetPitch) + 0.1) * 10 * dt;
+            yoYoY.rotation.z += (Math.abs(targetRoll) + 0.1) * 10 * dt;
+            yoYoZ.rotation.z += rotorSpeed * 5 * dt;
+
+            // Damp horizontal velocity
+            vel.x *= 0.96;
+            vel.z *= 0.96;
+
+            pos.addScaledVector(vel, dt);
+
+            // Terrain Bounce Collision (Pogo mechanics)
+            const terrainY = getTerrainHeight(pos.x, pos.z);
+            const bounceTipOffset = -2.2;
+            const currentTipY = pos.y + bounceTipOffset;
+
+            if (currentTipY <= terrainY) {
+                pos.y = terrainY - bounceTipOffset;
+                if (vel.y < -1.0) {
+                    vel.y = Math.abs(vel.y) * 0.75 + 3.0; // Bouncy spring reaction
+                    playBounceSound();
+                    emitSparks(new THREE.Vector3(pos.x, terrainY, pos.z), 10);
+                    score += 50 * combo;
+                    document.getElementById('score-val').innerText = score.toString().padStart(6, '0');
+                } else {
+                    vel.y = 0;
+                }
+            }
+
+            // 3D Printing Extrusion Mechanism
+            if (keys.Shift && filament > 0) {
+                filament = Math.max(filament - dt * 15, 0);
+                document.getElementById('filament-bar').style.width = `${filament}%`;
+                document.getElementById('fil-pct').innerText = Math.round(filament);
+                if (audioCtx) printGain.gain.setTargetAtTime(0.08, audioCtx.currentTime, 0.05);
+
+                const currentExtruderTip = new THREE.Vector3(pos.x, pos.y - 2.1, pos.z);
+                if (lastExtrudePos) {
+                    extrudeBridge(lastExtrudePos, currentExtruderTip);
+                }
+                lastExtrudePos = currentExtruderTip.clone();
+                emitSparks(currentExtruderTip, 2);
+            } else {
+                lastExtrudePos = null;
+                if (audioCtx) printGain.gain.setTargetAtTime(0.0, audioCtx.currentTime, 0.05);
+            }
+
+            // Move Hopper
+            hopper.position.copy(pos);
+            hopper.rotation.set(rotation.x, rotation.y, rotation.z);
+
+            // Spool Collection
+            spools.forEach(s => {
+                if (!s.collected) {
+                    s.mesh.rotation.y += dt * 2.5;
+                    s.mesh.rotation.x += dt * 1.2;
+                    let d = pos.distanceTo(s.mesh.position);
+                    if (d < 2.5) {
+                        s.collected = true;
+                        scene.remove(s.mesh);
+                        spoolsCollected++;
+                        filament = Math.min(filament + 35, 100);
+                        combo++;
+                        playPickupSound();
+                        emitSparks(s.mesh.position, 15);
+                        score += 500 * combo;
+                        document.getElementById('spools-val').innerText = spoolsCollected;
+                        document.getElementById('combo-val').innerText = combo;
+                        document.getElementById('score-val').innerText = score.toString().padStart(6, '0');
+                    }
+                }
+            });
+
+            // Particles Update
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.mesh.position.addScaledVector(p.vel, dt);
+                p.vel.y -= 9.8 * dt;
+                p.life -= dt * 1.5;
+                if (p.life <= 0) {
+                    scene.remove(p.mesh);
+                    particles.splice(i, 1);
+                }
+            }
+
+            // Camera Tracking (Trailing behind)
+            const targetCamPos = new THREE.Vector3(pos.x, pos.y + 4, pos.z + 14);
+            camera.position.lerp(targetCamPos, 0.1);
+            camera.lookAt(new THREE.Vector3(pos.x, pos.y - 0.5, pos.z - 2));
+
+            // Telemetry HUD Update
+            document.getElementById('alt-val').innerText = Math.max(0, pos.y - terrainY).toFixed(1);
+            document.getElementById('rpm-val').innerText = Math.round(rotorSpeed * 4660);
+            document.getElementById('speed-val').innerText = Math.round(vel.length() * 3.6);
+
+            // Game Over Check
+            if (pos.y < -30 || (filament <= 0 && spoolsCollected < 15 && pos.y < getTerrainHeight(pos.x, pos.z) + 1)) {
+                endGame();
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // --- GAME SCREENS ---
+        document.getElementById('start-btn').addEventListener('click', () => {
+            initAudio();
+            document.getElementById('start-screen').classList.add('hidden');
+            gameActive = true;
+            lastTime = performance.now();
+            requestAnimationFrame(update);
+        });
+
+        document.getElementById('retry-btn').addEventListener('click', () => {
+            document.getElementById('gameover-screen').classList.add('hidden');
+            score = 0;
+            spoolsCollected = 0;
+            combo = 1;
+            filament = 100;
+            bridgeMeter = 0;
+            pos.set(0, 8, 0);
+            vel.set(0, 0, 0);
+            rotation.set(0, 0, 0);
+            document.getElementById('score-val').innerText = '000000';
+            document.getElementById('spools-val').innerText = '0';
+            document.getElementById('combo-val').innerText = '1';
+            document.getElementById('filament-bar').style.width = '100%';
+            bridges.forEach(b => scene.remove(b));
+            bridges = [];
+            spawnSpools();
+            gameActive = true;
+            lastTime = performance.now();
+        });
+
+        function endGame() {
+            gameActive = false;
+            document.getElementById('final-score').innerText = score;
+            document.getElementById('final-spools').innerText = spoolsCollected;
+            document.getElementById('final-bridges').innerText = Math.round(bridgeMeter);
+            document.getElementById('gameover-screen').classList.remove('hidden');
+        }
+
+        init();
+    </script>
+</body>
+</html>
